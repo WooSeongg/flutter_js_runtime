@@ -1,4 +1,9 @@
-# flutter_js_runtime
+![flutter_js_runtime: run JavaScript in Flutter apps](doc/banner.png)
+
+[![pub package](https://img.shields.io/pub/v/flutter_js_runtime.svg)](https://pub.dev/packages/flutter_js_runtime)
+[![pub points](https://img.shields.io/pub/points/flutter_js_runtime)](https://pub.dev/packages/flutter_js_runtime/score)
+[![platforms](https://img.shields.io/badge/platforms-android%20%7C%20ios%20%7C%20macos%20%7C%20windows%20%7C%20linux-blue)](https://pub.dev/packages/flutter_js_runtime)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/WooSeongg/flutter_js_runtime/blob/main/LICENSE)
 
 Run JavaScript inside Flutter apps through `dart:ffi`. Use it for validation
 rules, rule engines, or any logic you want to share between your web and
