@@ -25,6 +25,9 @@ export 'quickjs-sync-server/quickjs_oasis_jsbridge.dart';
 // - https://medium.com/flutter-community/conditional-imports-across-flutter-and-web-4b88885a886e
 // - https://github.com/creativecreatorormaybenot/wakelock/blob/master/wakelock/lib/wakelock.dart
 JavascriptRuntime getJavascriptRuntime({
+  @Deprecated('Needs the fastdev-jsruntimes-jsc Android library, which does '
+      'not support 16 KB memory pages (required by Google Play for apps '
+      'targeting Android 15 or later). Will be removed in 2.0.0.')
   bool forceJavascriptCoreOnAndroid = false,
   bool xhr = true,
   Map<String, dynamic>? extraArgs = const {},

@@ -1,3 +1,10 @@
+# 1.0.3
+
+- `evaluate` reports thrown values that are not `Error` objects, such as `throw 'message'`, as errors. Before, it failed with a Dart `TypeError` on Android, Windows and Linux, and returned `null` without `isError` on iOS and macOS.
+- `handlePromise` fails with the error text when a promise is rejected with an `Error` on iOS and macOS (it was `{}`), and no longer waits forever when a promise is rejected without a reason on Android, Windows and Linux.
+- `JavascriptRuntime.sendMessage` (Dart to JavaScript) delivers text that contains quotes, backslashes or line breaks.
+- Deprecated the `forceJavascriptCoreOnAndroid` parameter of `getJavascriptRuntime`; it will be removed in 2.0.0. It needs the `fastdev-jsruntimes-jsc` Android library, which does not support 16 KB memory pages (required by Google Play for apps targeting Android 15 or later).
+
 # 1.0.2
 
 Bug fixes; no API changes. Issue numbers refer to flutter_js.

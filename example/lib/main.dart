@@ -37,8 +37,7 @@ class FlutterJsHomeScreen extends StatefulWidget {
 class _FlutterJsHomeScreenState extends State<FlutterJsHomeScreen> {
   String _jsResult = '';
 
-  final JavascriptRuntime javascriptRuntime =
-      getJavascriptRuntime(forceJavascriptCoreOnAndroid: false);
+  final JavascriptRuntime javascriptRuntime = getJavascriptRuntime();
 
   String? _quickjsVersion;
 

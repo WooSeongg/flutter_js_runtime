@@ -28,7 +28,7 @@ keeps working after the [migration steps](#migrating-from-flutter_js) below.
 
 ```yaml
 dependencies:
-  flutter_js_runtime: ^1.0.2
+  flutter_js_runtime: ^1.0.3
 ```
 
 Version 1.x requires Flutter 3.44 / Dart 3.12 or newer. On older Flutter
@@ -148,7 +148,7 @@ runtime = getJavascriptRuntime();
 
    ```yaml
    dependencies:
-     flutter_js_runtime: ^1.0.2   # was: flutter_js
+     flutter_js_runtime: ^1.0.3   # was: flutter_js
    ```
 
 2. Replace the imports:
