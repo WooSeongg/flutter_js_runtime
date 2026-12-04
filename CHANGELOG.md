@@ -1,3 +1,22 @@
+# 1.1.0
+
+**Added**
+
+- `setInterval`, `clearTimeout` and `clearInterval` (#9 in flutter_js). `setTimeout` returns an id and passes extra arguments to the callback.
+- `console.info` and `console.debug`.
+
+**Changed on iOS and macOS** (now the same as on Android, Windows and Linux)
+
+- An error thrown in an `onMessage` handler, or a message that is not valid JSON, throws in JavaScript. Before, `sendMessage` returned `undefined`.
+- A result that starts with `ERROR:` is no longer reported as an error.
+- `throw {code: 42}` is reported with its content instead of `undefined`.
+
+**Fixed**
+
+- Errors thrown in a `setTimeout` callback are printed instead of being lost.
+- `console.log` accepts objects with circular references and `BigInt` values.
+- Android, Windows, Linux: promise callbacks that are due run before the next timer callback.
+
 # 1.0.3
 
 - `evaluate` reports thrown values that are not `Error` objects, such as `throw 'message'`, as errors. Before, it failed with a Dart `TypeError` on Android, Windows and Linux, and returned `null` without `isError` on iOS and macOS.

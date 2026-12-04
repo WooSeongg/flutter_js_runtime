@@ -52,6 +52,11 @@ void releaseRuntimeTimer(JavascriptRuntime runtime, Object key) {
   _states[runtime]?.timers.remove(key);
 }
 
+/// Cancels and forgets the timer registered under [key].
+void cancelRuntimeTimer(JavascriptRuntime runtime, Object key) {
+  _states[runtime]?.timers.remove(key)?.cancel();
+}
+
 /// Marks [runtime] as disposed: cancels its timers and removes its entry
 /// from `JavascriptRuntime.channelFunctionsRegistered`. Returns false when
 /// it was already marked.

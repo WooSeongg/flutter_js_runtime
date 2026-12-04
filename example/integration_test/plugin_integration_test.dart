@@ -237,6 +237,117 @@ void main() {
     });
   });
 
+  // Node.js reports the same list for this script.
+  testWidgets('timers behave as in Node.js', (tester) async {
+    await tester.runAsync(() async {
+      final runtime = getJavascriptRuntime(xhr: false);
+      final reported = <dynamic>[];
+      runtime.onMessage('report', reported.add);
+      final started = runtime.evaluate('''
+    const report = (text) => sendMessage('report', JSON.stringify(text));
+    setTimeout(() => report('zero'), 0);
+    Promise.resolve().then(() => report('first')).then(() => report('second'));
+    const clearedByOther = setTimeout(() => report('never'), 30);
+    setTimeout((a, b) => report('args ' + a + b.c), 10, 'x', {c: 1});
+    setTimeout(() => clearInterval(clearedByOther), 5);
+    clearTimeout(setTimeout(() => report('never'), 10));
+    clearTimeout(setInterval(() => report('never'), 10));
+    clearTimeout(); clearTimeout(null); clearInterval(99999); clearTimeout('x');
+    let ticks = 0;
+    const interval = setInterval((name) => {
+      report(name + ++ticks);
+      if (ticks === 3) clearInterval(interval);
+    }, 100, 'tick');
+    setTimeout(() => {
+      report('outer');
+      Promise.resolve().then(() => report('microtask'));
+      setTimeout(() => report('inner'), 0);
+    }, 450);
+    (async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      report('awaited');
+      const done = await new Promise((resolve) => setTimeout(resolve, 10, 'value'));
+      report(done);
+    })();
+''');
+      expect(started.isError, isFalse, reason: started.stringResult);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(reported, [
+        'first', 'second', 'zero', 'args x1', 'tick1', 'tick2', 'tick3', //
+        'outer', 'microtask', 'inner', 'awaited', 'value',
+      ]);
+      runtime.dispose();
+    });
+  });
+
+  testWidgets('timer ids, own clearTimeout and errors in callbacks',
+      (tester) async {
+    await tester.runAsync(() async {
+      final printed = <String>[];
+      await runZoned(() async {
+        final runtime = getJavascriptRuntime(xhr: false);
+        expect(runtime.evaluate('setTimeout(() => {}, 1)').stringResult, '1');
+        runtime.evaluate('''
+          setTimeout(() => { throw new Error('from timeout'); }, 5);
+          let count = 0;
+          setInterval(() => { count++; throw new Error('from interval'); }, 20);
+        ''');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(int.parse(runtime.evaluate('String(count)').stringResult),
+            greaterThan(1));
+        expect(
+            runtime
+                .evaluate('const clearTimeout = () => "own"; clearTimeout()')
+                .stringResult,
+            'own');
+        runtime.dispose();
+      },
+          zoneSpecification: ZoneSpecification(
+              print: (_, __, ___, line) => printed.add(line)));
+      expect(printed.where((line) => line.contains('from timeout')),
+          hasLength(1));
+      expect(printed.where((line) => line.contains('from interval')),
+          hasLength(greaterThan(1)));
+    });
+  });
+
+  testWidgets('console prints every level and any value', (tester) async {
+    final printed = <String>[];
+    runZoned(() {
+      final runtime = getJavascriptRuntime(xhr: false);
+      for (final level in ['log', 'info', 'debug', 'warn', 'error']) {
+        runtime.evaluate("console.$level('$level', 1, {a: [true]})");
+      }
+      final result = runtime
+          .evaluate("var o = {n: 1}; o.self = o; console.log(o); 'done'");
+      expect(result.stringResult, 'done');
+      runtime.dispose();
+    },
+        zoneSpecification: ZoneSpecification(
+            print: (_, __, ___, line) => printed.add(line)));
+    expect(printed, [
+      for (final level in ['log', 'info', 'debug', 'warn', 'error'])
+        '$level 1 {a: [true]}',
+      '{n: 1, self: [Circular]}',
+    ]);
+  });
+
+  testWidgets('an error in an onMessage handler is thrown in JavaScript',
+      (tester) async {
+    final runtime = getJavascriptRuntime(xhr: false);
+    runtime.onMessage('fail', (args) => throw StateError('from Dart'));
+    expect(
+      runtime.evaluate('''(() => {
+        try { sendMessage('fail', '1'); return 'returned'; }
+        catch (e) { return e.message; } })()''').stringResult,
+      contains('from Dart'),
+    );
+    expect(runtime.evaluate("sendMessage('fail', '1')").isError, isTrue);
+    expect(runtime.evaluate('"ERROR: just text"').isError, isFalse);
+    expect(runtime.evaluate('throw {code: 42}').stringResult, contains('42'));
+    runtime.dispose();
+  });
+
   testWidgets('QuickJS: a listener on the runtime port still gets ticks',
       (tester) async {
     final runtime = getJavascriptRuntime();

@@ -102,17 +102,45 @@ abstract class JavascriptRuntime {
 
   void _setupConsoleLog() {
     evaluate("""
-    var console = {
-      log: function() {
-        sendMessage('ConsoleLog', JSON.stringify(['log', ...arguments]));
-      },
-      warn: function() {
-        sendMessage('ConsoleLog', JSON.stringify(['info', ...arguments]));
-      },
-      error: function() {
-        sendMessage('ConsoleLog', JSON.stringify(['error', ...arguments]));
+    var console = (function () {
+      // For values JSON.stringify rejects: circular references and BigInt.
+      function toSafeValue(value) {
+        var parents = [];
+        try {
+          var json = JSON.stringify(value, function (key, item) {
+            if (typeof item === 'bigint') return String(item);
+            if (typeof item !== 'object' || item === null) return item;
+            while (parents.length && parents[parents.length - 1] !== this) {
+              parents.pop();
+            }
+            if (parents.indexOf(item) !== -1) return '[Circular]';
+            parents.push(item);
+            return item;
+          });
+          return json && JSON.parse(json);
+        } catch (e) {
+          return Object.prototype.toString.call(value);
+        }
       }
-    }""");
+      function printer(level) {
+        return function () {
+          var message;
+          try {
+            message = JSON.stringify([level, ...arguments]);
+          } catch (e) {
+            message = JSON.stringify([level, ...Array.from(arguments, toSafeValue)]);
+          }
+          sendMessage('ConsoleLog', message);
+        };
+      }
+      return {
+        log: printer('log'),
+        info: printer('info'),
+        debug: printer('debug'),
+        warn: printer('info'),
+        error: printer('error')
+      };
+    })();""");
     onMessage('ConsoleLog', (dynamic args) {
       args..removeAt(0);
       String output = args.join(' ');
@@ -121,29 +149,54 @@ abstract class JavascriptRuntime {
   }
 
   void _setupSetTimeout() {
+    // The functions are assigned, not declared, so that a script can still
+    // declare its own (`const clearTimeout = ...`).
     evaluate("""
-      var __NATIVE_FLUTTER_JS__setTimeoutCount = -1;
-      var __NATIVE_FLUTTER_JS__setTimeoutCallbacks = {};
-      function setTimeout(fnTimeout, timeout) {
-        // console.log('Set Timeout Called');
-        try {
-        __NATIVE_FLUTTER_JS__setTimeoutCount += 1;
-          var timeoutIndex = '' + __NATIVE_FLUTTER_JS__setTimeoutCount;
-          __NATIVE_FLUTTER_JS__setTimeoutCallbacks[timeoutIndex] =  fnTimeout;
-          ;
-          // console.log(typeof(sendMessage));
-          // console.log('BLA');
-          sendMessage('SetTimeout', JSON.stringify({ timeoutIndex, timeout: Number(timeout) }));
-            
-        } catch (e) {
-          console.error('ERROR HERE',e.message);
+      var __NATIVE_FLUTTER_JS__setTimeoutCount = 0;
+      var __NATIVE_FLUTTER_JS__setTimeoutCallbacks = Object.create(null);
+      (function (callbacks) {
+        function schedule(id, delay) {
+          sendMessage('SetTimeout', JSON.stringify({ timeoutIndex: String(id), timeout: delay }));
         }
-      };
+        function start(callback, delay, args, repeat) {
+          delay = Number(delay);
+          // Keeps an interval without a delay from blocking the event loop.
+          if (repeat && !(delay >= 4 && delay < Infinity)) delay = 4;
+          var id = ++__NATIVE_FLUTTER_JS__setTimeoutCount;
+          callbacks[id] = function () {
+            if (!repeat) delete callbacks[id];
+            try {
+              callback.apply(globalThis, args);
+            } finally {
+              if (repeat && callbacks[id]) schedule(id, delay);
+            }
+          };
+          schedule(id, delay);
+          return id;
+        }
+        function clear(id) {
+          if (!callbacks[id]) return;
+          delete callbacks[id];
+          sendMessage('SetTimeout', JSON.stringify({ timeoutIndex: String(id), clear: true }));
+        }
+        globalThis.setTimeout = function setTimeout(callback, delay, ...args) {
+          return start(callback, delay, args, false);
+        };
+        globalThis.setInterval = function setInterval(callback, delay, ...args) {
+          return start(callback, delay, args, true);
+        };
+        globalThis.clearTimeout = function clearTimeout(id) { clear(id); };
+        globalThis.clearInterval = function clearInterval(id) { clear(id); };
+      })(__NATIVE_FLUTTER_JS__setTimeoutCallbacks);
       1
     """);
-    //print('SET TIMEOUT EVAL RESULT: $setTImeoutResult');
     onMessage('SetTimeout', (dynamic args) {
       try {
+        final String idx = args['timeoutIndex'];
+        if (args['clear'] == true) {
+          cancelRuntimeTimer(this, idx);
+          return;
+        }
         // As in browsers: the delay is converted to a number and truncated;
         // anything that is not a finite number counts as 0.
         final rawDelay = args['timeout'];
@@ -155,7 +208,6 @@ abstract class JavascriptRuntime {
                     ? 1
                     : 0;
         int duration = delay.isFinite ? delay.toInt() : 0;
-        String idx = args['timeoutIndex'];
 
         // Owned by the runtime, so dispose() cancels it.
         ownRuntimeTimer(
@@ -163,10 +215,15 @@ abstract class JavascriptRuntime {
           Timer(Duration(milliseconds: duration), () {
             releaseRuntimeTimer(this, idx);
             if (isRuntimeDisposed(this)) return;
-            evaluate("""
-            __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx].call();
-            delete __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx];
-          """);
+            // Promise callbacks that are already due run before the timer's.
+            executePendingJob();
+            if (isRuntimeDisposed(this)) return;
+            final result = evaluate("""
+              if (__NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx]) {
+                __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx]();
+              }
+            """);
+            if (result.isError) print('Uncaught ${result.stringResult}');
           }),
           key: idx,
         );

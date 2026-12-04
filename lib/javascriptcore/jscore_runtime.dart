@@ -96,12 +96,9 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     JSValue exceptionValue = exception.getValue(context);
     malloc.free(exception.pointer);
     bool isPromise = false;
-    if (exceptionValue.isObject) {
-      result =
-          'ERROR: ${exceptionValue.toObject().getProperty("message").string} \n  at ${exceptionValue.toObject().getProperty("stack").string}';
-    } else if (exceptionValue.pointer != nullptr) {
-      // JavaScript can throw any value, not only Error objects.
-      result = 'ERROR: ${_getJsValue(exceptionValue.pointer)}';
+    final isError = exceptionValue.pointer != nullptr;
+    if (isError) {
+      result = 'ERROR: ${_describeThrown(exceptionValue, withStack: true)}';
     } else {
       result = _getJsValue(jsValueRef);
       JSValue resultValue = JSValue(context, jsValueRef);
@@ -113,8 +110,8 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
     return JsEvalResult(
       result,
-      exceptionValue.pointer != nullptr ? exceptionValue.pointer : jsValueRef,
-      isError: result.startsWith('ERROR:'),
+      isError ? exceptionValue.pointer : jsValueRef,
+      isError: isError,
       isPromise: isPromise,
     );
   }
@@ -211,6 +208,23 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     return result;
   }
 
+  /// The text of a thrown value. JavaScript can throw any value, not only
+  /// Error objects.
+  String _describeThrown(JSValue thrown, {bool withStack = false}) {
+    if (!thrown.isObject) return _getJsValue(thrown.pointer);
+    final object = thrown.toObject();
+    final message = object.getProperty('message');
+    if (message.isUndefined) {
+      final json = thrown.createJSONString(indent: 0);
+      final text = json.string;
+      json.release();
+      return text ?? _getJsValue(thrown.pointer);
+    }
+    return withStack
+        ? '${message.string} \n  at ${object.getProperty("stack").string}'
+        : '${message.string}';
+  }
+
   /// Live runtimes by the address of their global context.
   static final Map<int, JavascriptCoreRuntime> _instances = {};
 
@@ -234,7 +248,13 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     String message = _getJsValue(arguments[1]);
 
     if (channelFunctions.containsKey(channelName)) {
-      final result = channelFunctions[channelName]!.call(jsonDecode(message));
+      final dynamic result;
+      try {
+        result = channelFunctions[channelName]!.call(jsonDecode(message));
+      } catch (error) {
+        _throwJsError(ctx, exception, '$error');
+        return nullptr;
+      }
       // The handler may have disposed this runtime.
       if (isRuntimeDisposed(this)) return nullptr;
       try {
@@ -312,11 +332,8 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     malloc.free(exception.pointer);
     bool isPromise = false;
 
-    if (exceptionValue.isObject) {
-      throw Exception(
-          'ERROR: ${exceptionValue.toObject().getProperty("message").string}');
-    } else if (exceptionValue.pointer != nullptr) {
-      throw Exception('ERROR: ${_getJsValue(exceptionValue.pointer)}');
+    if (exceptionValue.pointer != nullptr) {
+      throw Exception('ERROR: ${_describeThrown(exceptionValue)}');
     } else {
       isPromise = result.isObject &&
           result.toObject().getProperty('then').isObject &&
@@ -325,9 +342,7 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
     return JsEvalResult(
       _getJsValue(result.pointer),
-      exceptionValue.isObject
-          ? exceptionValue.toObject().pointer
-          : result.pointer,
+      result.pointer,
       isPromise: isPromise,
     );
   }

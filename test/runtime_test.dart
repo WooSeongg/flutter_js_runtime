@@ -2,6 +2,7 @@
 // sendMessage channel, promises and value conversion.
 // Runs on the host engine (JavaScriptCore on macOS). Issue numbers refer to
 // https://github.com/abner/flutter_js/issues.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -99,6 +100,145 @@ void main() {
             (e) => '$e', 'message', contains('plain text'))),
       );
     }, skip: !Platform.isMacOS); // not implemented on QuickJS
+  });
+
+  group('timers', () {
+    Future<void> wait(int ms) => Future.delayed(Duration(milliseconds: ms));
+    String eval(String js) => runtime.evaluate(js).stringResult;
+
+    test('return positive, distinct ids', () {
+      expect(
+          eval('''[setTimeout(function () {}, 5), setInterval(function () {}, 5)]
+              .every(function (id) { return Number.isInteger(id) && id > 0; })
+              && setTimeout(function () {}) !== setTimeout(function () {})'''),
+          'true');
+    });
+
+    test('a cleared timeout or interval does not fire', () async {
+      runtime.evaluate('''globalThis.fired = [];
+        clearTimeout(setTimeout(function () { fired.push('a'); }, 10));
+        clearInterval(setTimeout(function () { fired.push('b'); }, 10));
+        clearTimeout(setInterval(function () { fired.push('c'); }, 10));
+        clearInterval(String(setInterval(function () { fired.push('d'); }, 10)));
+        setTimeout(function () { fired.push('kept'); }, 10);''');
+      await wait(100);
+      expect(eval('fired.join()'), 'kept');
+    });
+
+    test('unknown ids are ignored', () async {
+      for (final id in ['', '0', '-1', '999', 'null', 'undefined', 'NaN',
+          '"x"', '"toString"', '({})', 'Symbol()']) {
+        expect(runtime.evaluate('clearTimeout($id)').isError, isFalse,
+            reason: id);
+        expect(runtime.evaluate('clearInterval($id)').isError, isFalse,
+            reason: id);
+      }
+    });
+
+    test('an interval repeats until it is cleared, also by itself', () async {
+      runtime.evaluate('''globalThis.count = 0;
+        var id = setInterval(function () { if (++count === 3) clearInterval(id); }, 10);''');
+      await wait(200);
+      expect(eval('count'), '3');
+    });
+
+    test('an interval with delay 0 leaves the event loop free', () async {
+      runtime.evaluate('''globalThis.count = 0;
+        setInterval(function () { count++; });''');
+      await wait(100);
+      expect(int.parse(eval('count')), inInclusiveRange(2, 26));
+    });
+
+    test('extra arguments reach the callback', () async {
+      runtime.evaluate('''globalThis.got = [];
+        setTimeout(function () { got.push([].slice.call(arguments)); }, 5, 'a', {b: 1});
+        var id = setInterval(function (x) { got.push(x); clearInterval(id); }, 30, 'i');''');
+      await wait(150);
+      expect(eval('JSON.stringify(got)'), '[["a",{"b":1}],"i"]');
+    });
+
+    test('a script may define clearTimeout itself', () {
+      for (final script in [
+        'const clearTimeout = function () { return "own"; };',
+        'function clearInterval() { return "own"; }',
+      ]) {
+        expect(runtime.evaluate(script).isError, isFalse, reason: script);
+      }
+      expect(eval('clearTimeout() + clearInterval()'), 'ownown');
+    });
+
+    test('an error in a callback is printed; intervals go on', () async {
+      final printed = <String>[];
+      await runZoned(() async {
+        runtime.evaluate('''globalThis.count = 0;
+          setTimeout(function () { throw new Error('from timeout'); }, 5);
+          setInterval(function () { count++; throw new Error('from interval'); }, 20);''');
+        await wait(150);
+      }, zoneSpecification: ZoneSpecification(
+          print: (_, __, ___, line) => printed.add(line)));
+      expect(printed.where((l) => l.contains('from timeout')), hasLength(1));
+      expect(int.parse(eval('count')), greaterThan(1));
+      expect(printed.where((l) => l.contains('from interval')),
+          hasLength(greaterThan(1)));
+    });
+  });
+
+  group('console', () {
+    List<String> printedBy(String js) {
+      final printed = <String>[];
+      runZoned(() => expect(runtime.evaluate(js).isError, isFalse, reason: js),
+          zoneSpecification: ZoneSpecification(
+              print: (_, __, ___, line) => printed.add(line)));
+      return printed;
+    }
+
+    test('every level prints its arguments', () {
+      for (final level in ['log', 'info', 'debug', 'warn', 'error']) {
+        expect(printedBy("console.$level('a', 1, {b: [true]}, null)"),
+            ['a 1 {b: [true]} null']);
+      }
+    });
+
+    test('values JSON cannot represent do not throw', () {
+      expect(
+          printedBy('''var shared = {n: 1};
+            var o = {a: shared, b: shared}; o.self = o;
+            console.log('x', undefined, o)'''),
+          ['x null {a: {n: 1}, b: {n: 1}, self: [Circular]}']);
+      expect(printedBy('console.log(BigInt(5))'), ['5']);
+      expect(
+          printedBy('console.log({get a() { throw new Error("getter"); }})'),
+          ['[object Object]']);
+    });
+  });
+
+  test('an error in an onMessage handler is thrown in JavaScript', () {
+    runtime.onMessage('fail', (args) => throw StateError('from Dart'));
+    expect(
+        runtime.evaluate('''(function () {
+          try { sendMessage('fail', '1'); return 'returned'; }
+          catch (e) { return String(e.message); } })()''').stringResult,
+        contains('from Dart'));
+    final uncaught = runtime.evaluate("sendMessage('fail', '1')");
+    expect(uncaught.isError, isTrue);
+    expect(uncaught.stringResult, contains('from Dart'));
+  });
+
+  test('a result that starts with "ERROR:" is not an error', () {
+    final result = runtime.evaluate('"ERROR: just text"');
+    expect(result.isError, isFalse);
+    expect(result.stringResult, 'ERROR: just text');
+  });
+
+  test('a thrown object is described by its content', () {
+    final thrown = runtime.evaluate('throw {code: 42}');
+    expect(thrown.isError, isTrue);
+    expect(thrown.stringResult, allOf(contains('code'), contains('42')));
+    expect(runtime.evaluate('throw new Error("boom")').stringResult,
+        contains('boom'));
+    expect(
+        runtime.evaluate('var c = {}; c.c = c; throw c').stringResult,
+        isNot(contains('undefined')));
   });
 
   test('Dart sendMessage passes special characters to JavaScript', () {
