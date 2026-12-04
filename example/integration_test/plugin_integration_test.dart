@@ -70,6 +70,68 @@ void main() {
     });
   });
 
+  testWidgets('throwing a value that is not an Error is reported as an error',
+      (tester) async {
+    final runtime = getJavascriptRuntime(xhr: false);
+    for (final (script, text) in [
+      ('throw 1', '1'),
+      ('throw "plain text"', 'plain text'),
+      ('throw null', 'null'),
+      ('throw undefined', ''),
+      ('throw ({code: 42})', ''),
+      ('throw [1, function () {}]', ''),
+      ('throw function () {}', ''),
+      ('throw new Error("boom")', 'boom'),
+    ]) {
+      final result = runtime.evaluate(script);
+      expect(result.isError, isTrue, reason: script);
+      expect(result.stringResult, contains(text), reason: script);
+    }
+    expect(runtime.evaluate('1 + 1').stringResult, '2');
+    runtime.dispose();
+  });
+
+  testWidgets('handlePromise fails with the reason of a rejected promise',
+      (tester) async {
+    await tester.runAsync(() async {
+      for (final (script, text) in [
+        ('Promise.reject(new Error("boom"))', 'boom'),
+        ('Promise.reject(new TypeError("bad type"))', 'bad type'),
+        ('Promise.reject("plain text")', 'plain text'),
+        ('Promise.reject()', ''),
+        ('Promise.reject(null)', ''),
+        ('new Promise((_, reject) => setTimeout(reject, 20))', ''),
+      ]) {
+        final runtime = getJavascriptRuntime(xhr: false);
+        await expectLater(
+          runtime.handlePromise(runtime.evaluate(script),
+              timeout: const Duration(seconds: 2)),
+          throwsA(allOf(
+            isNot(isA<TimeoutException>()),
+            predicate((e) => '$e'.contains(text), 'contains "$text"'),
+          )),
+          reason: script,
+        );
+        runtime.dispose();
+      }
+    });
+  });
+
+  testWidgets('Dart sendMessage passes special characters to JavaScript',
+      (tester) async {
+    final runtime = getJavascriptRuntime(xhr: false);
+    final received = <dynamic>[];
+    runtime.onMessage('received', (args) => received.add(args));
+    runtime.evaluate('''
+      globalThis.DART_TO_QUICKJS_CHANNEL_sendMessage = function (channel, args) {
+        sendMessage('received', args);
+      };''');
+    const args = ["it's", 'a "quote"', r'back\slash', 'two\nlines', '\u2028'];
+    runtime.sendMessage(channelName: 'channel', args: args);
+    expect(received, [args]);
+    runtime.dispose();
+  });
+
   testWidgets('sourceUrl appears in the error stack (#146)', (tester) async {
     final runtime = getJavascriptRuntime();
     final stack = runtime.evaluate(

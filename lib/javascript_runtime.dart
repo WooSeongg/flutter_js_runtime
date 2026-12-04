@@ -183,13 +183,11 @@ abstract class JavascriptRuntime {
     required List<String> args,
     String? uuid,
   }) {
-    if (uuid != null) {
-      evaluate(
-          "DART_TO_QUICKJS_CHANNEL_sendMessage('$channelName', '${jsonEncode(args)}', '$uuid');");
-    } else {
-      evaluate(
-          "DART_TO_QUICKJS_CHANNEL_sendMessage('$channelName', '${jsonEncode(args)}');");
-    }
+    // Each argument is passed as a JavaScript string literal.
+    final literals = [channelName, jsonEncode(args), if (uuid != null) uuid]
+        .map(jsonEncode)
+        .join(', ');
+    evaluate('DART_TO_QUICKJS_CHANNEL_sendMessage($literals);');
   }
 
   onMessage(String channelName, dynamic Function(dynamic args) fn) {

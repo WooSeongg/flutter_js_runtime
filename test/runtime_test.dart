@@ -2,6 +2,7 @@
 // sendMessage channel, promises and value conversion.
 // Runs on the host engine (JavaScriptCore on macOS). Issue numbers refer to
 // https://github.com/abner/flutter_js/issues.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_js_runtime/flutter_js.dart';
@@ -73,6 +74,49 @@ void main() {
     });
   });
 
+  group('throwing a value that is not an Error', () {
+    for (final (script, text) in [
+      ('throw 1', '1'),
+      ('throw "plain text"', 'plain text'),
+      ('throw false', 'false'),
+      ('throw null', 'null'),
+      ('throw undefined', 'undefined'),
+    ]) {
+      test('$script is reported as an error', () {
+        final result = runtime.evaluate(script);
+        expect(result.isError, isTrue);
+        expect(result.stringResult, contains(text));
+        expect(runtime.evaluate('1 + 1').stringResult, '2');
+      });
+    }
+
+    test('callFunction throws', () {
+      final fn = runtime.evaluate('(function () { throw "plain text"; })');
+      final arg = runtime.evaluate('1');
+      expect(
+        () => runtime.callFunction(fn.rawResult, arg.rawResult),
+        throwsA(isA<Exception>().having(
+            (e) => '$e', 'message', contains('plain text'))),
+      );
+    }, skip: !Platform.isMacOS); // not implemented on QuickJS
+  });
+
+  test('Dart sendMessage passes special characters to JavaScript', () {
+    final received = <dynamic>[];
+    runtime.onMessage('received', (args) => received.add(args));
+    runtime.evaluate('''
+      globalThis.DART_TO_QUICKJS_CHANNEL_sendMessage = function () {
+        sendMessage('received', JSON.stringify(Array.from(arguments)));
+      };''');
+    const args = ["it's", 'a "quote"', r'back\slash', 'two\nlines', '\u2028'];
+    runtime.sendMessage(channelName: "chan'nel", args: args);
+    runtime.sendMessage(channelName: 'c', args: args, uuid: "id'1");
+    expect(received, [
+      ["chan'nel", jsonEncode(args)],
+      ['c', jsonEncode(args), "id'1"],
+    ]);
+  });
+
   test('handlePromise does not touch a global named idx', () async {
     runtime.evaluate('var idx = "mine";');
     final promise = runtime.evaluate('Promise.resolve(7)');
@@ -109,8 +153,7 @@ void main() {
   // Object results are checked for then/catch and errors read message/stack;
   // each property read leaked its name (JavaScriptCore).
   // Measured over 200,000 evaluates: an object grew 40 MB before the fix and
-  // under 1 MB after; an error 121 MB before and about 23 MB after (the rest
-  // is JavaScriptCore collecting Error objects late, not a steady leak).
+  // under 1 MB after; an error 121 MB before and about 23 MB after.
   for (final entry in {
     'an object': ('({a: 1})', 12),
     'an error': ('throw new Error("boom")', 60),

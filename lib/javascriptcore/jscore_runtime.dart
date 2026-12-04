@@ -99,6 +99,9 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     if (exceptionValue.isObject) {
       result =
           'ERROR: ${exceptionValue.toObject().getProperty("message").string} \n  at ${exceptionValue.toObject().getProperty("stack").string}';
+    } else if (exceptionValue.pointer != nullptr) {
+      // JavaScript can throw any value, not only Error objects.
+      result = 'ERROR: ${_getJsValue(exceptionValue.pointer)}';
     } else {
       result = _getJsValue(jsValueRef);
       JSValue resultValue = JSValue(context, jsValueRef);
@@ -110,7 +113,7 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
     return JsEvalResult(
       result,
-      exceptionValue.isObject ? exceptionValue.toObject().pointer : jsValueRef,
+      exceptionValue.pointer != nullptr ? exceptionValue.pointer : jsValueRef,
       isError: result.startsWith('ERROR:'),
       isPromise: isPromise,
     );
@@ -312,6 +315,8 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     if (exceptionValue.isObject) {
       throw Exception(
           'ERROR: ${exceptionValue.toObject().getProperty("message").string}');
+    } else if (exceptionValue.pointer != nullptr) {
+      throw Exception('ERROR: ${_getJsValue(exceptionValue.pointer)}');
     } else {
       isPromise = result.isObject &&
           result.toObject().getProperty('then').isObject &&

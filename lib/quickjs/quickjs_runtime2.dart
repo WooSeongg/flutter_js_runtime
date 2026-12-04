@@ -207,7 +207,10 @@ class QuickJsRuntime2 extends JavascriptRuntime {
 
     if (jsIsException(jsval) != 0) {
       jsFreeValue(ctx, jsval);
-      JSError exception = _parseJSException(ctx);
+      final thrown = _parseJSException(ctx);
+      // JavaScript can throw any value, not only Error objects.
+      final exception = thrown is JSError ? thrown : JSError('$thrown', '');
+      if (thrown is! JSError) JSRef.freeRecursive(thrown);
       return JsEvalResult(exception.toString(), exception, isError: true);
     }
     final result = _jsToDart(ctx, jsval);

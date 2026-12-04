@@ -199,7 +199,11 @@ dynamic _jsToDart(Pointer<JSContext> ctx, Pointer<JSValue> val,
           },
           (e) {
             JSRef.dupRecursive(e);
-            if (!completer.isCompleted) completer.completeError(e);
+            // reject() without a reason gives null, which Dart cannot throw.
+            if (!completer.isCompleted) {
+              completer.completeError(
+                  e ?? JSError('Promise rejected without a reason', ''));
+            }
           },
         ], jsPromise);
         jsPromise.free();

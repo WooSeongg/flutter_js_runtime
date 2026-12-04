@@ -130,9 +130,8 @@ extension HandlePromises on JavascriptRuntime {
       return await (value.rawResult as Future<dynamic>).then((dynamic res) {
         final resEval = JsEvalResult("$res", value.rawResult);
         completer.complete(resEval);
-        completed = true;
         return resEval;
-      });
+      }).whenComplete(() => completed = true); // also stops after a rejection
     }
     if (value.stringResult != '[object Promise]') return Future.value(value);
 
@@ -155,9 +154,11 @@ extension HandlePromises on JavascriptRuntime {
       //  * Vue view generation using QuickJS - https://github.com/galvez/fast-vue-ssr/
       if (!isPendingPromise(idxPromise)) {
         timer.cancel();
-        final value = evaluate(
-          "JSON.stringify(FLUTTER_NATIVEJS_PENDING_PROMISES[$idxPromise].getValue())",
-        );
+        // JSON.stringify gives "{}" for an Error; use its text instead.
+        final value = evaluate("""(function (value) {
+          var json = JSON.stringify(value);
+          return json === '{}' && value instanceof Error ? String(value) : json;
+        })(FLUTTER_NATIVEJS_PENDING_PROMISES[$idxPromise].getValue())""");
 
         final isFullfilled = isFulfilledPromise(idxPromise);
 
