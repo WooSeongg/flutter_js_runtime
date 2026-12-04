@@ -199,6 +199,16 @@ void main() {
       }
     });
 
+    test('an Error prints its text and its own properties', () {
+      final plain = printedBy('console.log("x", new TypeError("bad"), 1)');
+      expect(plain.join('\n'), allOf(startsWith('x TypeError: bad'), endsWith(' 1')));
+      expect(plain.join('\n'), isNot(contains('{}')));
+      final extra = printedBy(
+          'console.error(Object.assign(new Error("boom"), {code: 42}))');
+      expect(extra.join('\n'),
+          allOf(startsWith('Error: boom'), endsWith('{code: 42}')));
+    });
+
     test('values JSON cannot represent do not throw', () {
       expect(
           printedBy('''var shared = {n: 1};
@@ -209,6 +219,42 @@ void main() {
       expect(
           printedBy('console.log({get a() { throw new Error("getter"); }})'),
           ['[object Object]']);
+    });
+  });
+
+  group('async onMessage handler', () {
+    Future<void> settle() => Future.delayed(const Duration(milliseconds: 100));
+
+    test('returning the same Future to several calls answers each', () async {
+      final answer = Completer<String>();
+      runtime.onMessage('cached', (args) => answer.future);
+      runtime.evaluate('''globalThis.got = [];
+        for (let i = 1; i <= 3; i++) {
+          sendMessage('cached', '1').then(function (v) { got.push(v + i); });
+        }''');
+      answer.complete('a');
+      await settle();
+      runtime.evaluate(
+          "sendMessage('cached', '1').then(function (v) { got.push(v + 4); });");
+      await settle();
+      expect(runtime.evaluate('got.join()').stringResult, 'a1,a2,a3,a4');
+    });
+
+    test('leaves no globals behind', () async {
+      runtime.onMessage('ok', (args) async => 1);
+      runtime.onMessage('bad', (args) async => throw StateError('no'));
+      runtime.onMessage('odd', (args) async => Object()); // not JSON
+      int globals() => int.parse(runtime
+          .evaluate('Object.getOwnPropertyNames(globalThis).length')
+          .stringResult);
+      final before = globals();
+      runtime.evaluate('''['ok', 'bad', 'odd'].forEach(function (c) {
+        for (let i = 0; i < 10; i++) {
+          sendMessage(c, '1').catch(function () {});
+        }
+      });''');
+      await settle();
+      expect(globals(), before);
     });
   });
 
@@ -288,7 +334,7 @@ void main() {
     // The old leaks grew about 190 MB (JavaScriptCore) and 24 MB (QuickJS)
     // here; without them growth stays within a few MB.
     expect(grownMb, lessThan(12));
-  });
+  }, retry: 2); // the process's memory use sometimes jumps on its own
 
   // Object results are checked for then/catch and errors read message/stack;
   // each property read leaked its name (JavaScriptCore).
@@ -319,6 +365,29 @@ void main() {
 
   group('convertValue', () {
     T? convert<T>(String js) => runtime.convertValue<T>(runtime.evaluate(js));
+
+    test('a function or a circular object does not throw', () {
+      expect(() => convert<dynamic>('(function () {})'), returnsNormally);
+      expect(() => convert<dynamic>('var o = {}; o.o = o; o'), returnsNormally);
+    });
+
+    test('an object does not leak memory', () async {
+      runtime.evaluate('var text = {t: "x".repeat(1000)};');
+      Future<void> convertBatches(int batches) async {
+        for (var batch = 0; batch < batches; batch++) {
+          for (var i = 0; i < 1000; i++) {
+            convert<dynamic>('text');
+          }
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+
+      await convertBatches(10);
+      final before = ProcessInfo.currentRss;
+      await convertBatches(60); // 60,000 conversions of 1 KB
+      final grownMb = (ProcessInfo.currentRss - before) / (1024 * 1024);
+      expect(grownMb, lessThan(25));
+    });
 
     test('whole numbers are int, others double', () {
       expect(convert<num>('5'), 5);

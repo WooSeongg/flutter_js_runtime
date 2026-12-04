@@ -1,3 +1,15 @@
+# 1.1.1
+
+Bug fixes; no API changes.
+
+- `console.log` prints the text, stack and own properties of an `Error` (it was `{}`).
+
+**iOS, macOS (JavaScriptCore)**
+
+- An async `onMessage` handler that returns the same `Future` to several calls answers all of them (#76 in flutter_js). Before, all but the last waited forever.
+- Fixed memory leaks in `convertValue` and `jsonStringify` with objects, and in calls to async `onMessage` handlers (#168 in flutter_js).
+- `convertValue` returns `null` for functions and objects with circular references instead of failing.
+
 # 1.1.0
 
 **Added**

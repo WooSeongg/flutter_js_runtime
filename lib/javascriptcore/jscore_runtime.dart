@@ -215,14 +215,20 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     final object = thrown.toObject();
     final message = object.getProperty('message');
     if (message.isUndefined) {
-      final json = thrown.createJSONString(indent: 0);
-      final text = json.string;
-      json.release();
-      return text ?? _getJsValue(thrown.pointer);
+      return _toJson(thrown, indent: 0) ?? _getJsValue(thrown.pointer);
     }
     return withStack
         ? '${message.string} \n  at ${object.getProperty("stack").string}'
         : '${message.string}';
+  }
+
+  /// [value] as JSON, or null when it has none (a function, an object with a
+  /// circular reference).
+  String? _toJson(JSValue value, {int indent = 4}) {
+    final json = value.createJSONString(indent: indent);
+    final text = json.string;
+    json.release();
+    return text;
   }
 
   /// Live runtimes by the address of their global context.
@@ -288,11 +294,15 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     calloc.free(messageCString);
   }
 
+  int _promiseCount = 0;
+
   Pointer<NativeType> _constructPromiseFor(Future future) {
-    final id = future.hashCode;
-    Pointer<Utf8> scriptCString = ('var __JSC_promise_result$id = {};' +
-            'new Promise(function(resolve, reject) { __JSC_promise_result$id.resolve = resolve;' +
-            ' __JSC_promise_result$id.reject = reject;});')
+    // Holds the promise's functions until the future completes. A property,
+    // not a `var`, so that it can be deleted.
+    final pending = 'globalThis.__JSC_promise_result${_promiseCount++}';
+    Pointer<Utf8> scriptCString = ('$pending = {};'
+            'new Promise(function(resolve, reject) { $pending.resolve = resolve;'
+            ' $pending.reject = reject;});')
         .toNativeUtf8();
 
     final scriptJsString = jSStringCreateWithUTF8CString(scriptCString);
@@ -304,12 +314,11 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     future.then((value) {
       if (isRuntimeDisposed(this)) return;
       final encoded = json.encode(value);
-      evaluate(
-          '__JSC_promise_result$id.resolve($encoded); __JSC_promise_result$id = null;');
+      evaluate('$pending.resolve($encoded); delete $pending;');
     }).catchError((error) {
       if (isRuntimeDisposed(this)) return;
       evaluate(
-          '__JSC_promise_result$id.reject(${json.encode(error.toString())}); __JSC_promise_result$id = null;');
+          '$pending.reject(${json.encode(error.toString())}); delete $pending;');
     });
     return jsValueRef;
   }
@@ -372,8 +381,8 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     } else if (jSValueIsObject(_globalContext, jsValue.rawResult) == 1 ||
         jSValueIsArray(_globalContext, jsValue.rawResult) == 1) {
       JSValue objValue = JSValue(context, jsValue.rawResult);
-      String serialized = objValue.createJSONString().string!;
-      return jsonDecode(serialized);
+      final serialized = _toJson(objValue);
+      return serialized == null ? null : jsonDecode(serialized);
     } else {
       return null;
     }
@@ -383,7 +392,7 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
   String jsonStringify(JsEvalResult jsValue) {
     checkRuntimeNotDisposed(this);
     JSValue objValue = JSValue(context, jsValue.rawResult);
-    return objValue.createJSONString().string!;
+    return _toJson(objValue)!;
   }
 
   @override

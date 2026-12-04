@@ -122,13 +122,20 @@ abstract class JavascriptRuntime {
           return Object.prototype.toString.call(value);
         }
       }
+      // JSON has no text for an Error, only for properties added to it.
+      function withErrorText(value) {
+        if (!(value instanceof Error)) return [value];
+        var text = (String(value) + '\\n' + (value.stack || '')).trim();
+        return Object.keys(value).length ? [text, value] : [text];
+      }
       function printer(level) {
         return function () {
+          var values = [level].concat(...Array.from(arguments, withErrorText));
           var message;
           try {
-            message = JSON.stringify([level, ...arguments]);
+            message = JSON.stringify(values);
           } catch (e) {
-            message = JSON.stringify([level, ...Array.from(arguments, toSafeValue)]);
+            message = JSON.stringify(values.map(toSafeValue));
           }
           sendMessage('ConsoleLog', message);
         };

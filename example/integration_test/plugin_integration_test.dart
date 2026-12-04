@@ -348,6 +348,42 @@ void main() {
     runtime.dispose();
   });
 
+  testWidgets('onMessage returning the same Future answers every call',
+      (tester) async {
+    await tester.runAsync(() async {
+      final runtime = getJavascriptRuntime(xhr: false);
+      final answer = Completer<String>();
+      final got = <dynamic>[];
+      runtime.onMessage('cached', (args) => answer.future);
+      runtime.onMessage('got', got.add);
+      runtime.evaluate('''
+        for (let i = 1; i <= 3; i++) {
+          sendMessage('cached', '1')
+              .then((v) => sendMessage('got', JSON.stringify(v + i)));
+        }''');
+      answer.complete('a');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(got, ['a1', 'a2', 'a3']);
+      runtime.dispose();
+    });
+  });
+
+  testWidgets('console prints an Error with its properties', (tester) async {
+    final printed = <String>[];
+    runZoned(() {
+      final runtime = getJavascriptRuntime(xhr: false);
+      runtime.evaluate('console.log("x", new TypeError("bad"))');
+      runtime.evaluate(
+          'console.log(Object.assign(new Error("boom"), {code: 42}))');
+      runtime.dispose();
+    },
+        zoneSpecification: ZoneSpecification(
+            print: (_, __, ___, line) => printed.add(line)));
+    expect(printed.first, startsWith('x TypeError: bad'));
+    expect(printed.join('\n'), contains('Error: boom'));
+    expect(printed.last, endsWith('{code: 42}'));
+  });
+
   testWidgets('QuickJS: a listener on the runtime port still gets ticks',
       (tester) async {
     final runtime = getJavascriptRuntime();
